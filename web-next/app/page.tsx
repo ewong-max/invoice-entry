@@ -5,6 +5,7 @@ import {
   BarChart3,
   CornerDownLeft,
   Download,
+  LogOut,
   Power,
   Receipt,
   Settings as SettingsIcon,
@@ -17,7 +18,7 @@ import {
 import { MONTHS, TYPES, rm, type InvoiceType } from "@/lib/shared";
 
 type View = InvoiceType | "Report" | "Settings";
-type Settings = { company: string; fy: string; desktop?: boolean };
+type Settings = { company: string; fy: string; desktop?: boolean; cloud?: boolean; signedOut?: boolean; user?: string };
 type Row = { id: number; month: number; cents: number };
 type Report = { totals: Record<InvoiceType, number[]> };
 
@@ -52,14 +53,23 @@ export default function Home() {
   const [view, setView] = useState<View>("Sales");
   const [closed, setClosed] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [signInError, setSignInError] = useState("");
 
   useEffect(() => {
     api<Settings>("/api/settings")
       .then((s) => {
         setSettings(s);
-        if (!s.company || !s.fy) setView("Settings");
+        if (!s.signedOut && (!s.company || !s.fy)) setView("Settings");
       })
       .catch((e: Error) => setLoadError(e.message));
+  }, []);
+
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("signin_error");
+    if (q) {
+      setSignInError(q);
+      window.history.replaceState(null, "", "/");
+    }
   }, []);
 
   const go = (v: View) => setView(TYPES.includes(v as InvoiceType) && !settings?.fy ? "Settings" : v);
@@ -71,6 +81,28 @@ export default function Home() {
           <Power className="mx-auto mb-4 size-10 text-slate-400" />
           <p className="text-lg font-semibold">Invoice Entry has been closed.</p>
           <p className="mt-1 text-slate-500">You can close this browser tab. Double-click InvoiceEntry.exe to use it again.</p>
+        </div>
+      </div>
+    );
+
+  if (settings?.signedOut)
+    return (
+      <div className="grid min-h-screen place-items-center p-6">
+        <div className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto mb-5 grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-500 text-white shadow-md shadow-violet-500/30">
+            <Receipt className="size-7" />
+          </div>
+          <h1 className="text-2xl font-semibold tracking-tight">Invoice Entry</h1>
+          <p className="mt-1 text-sm text-slate-500">Sign in to see your invoices</p>
+          {signInError && (
+            <p className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{signInError}</p>
+          )}
+          <a
+            href="/api/auth/login"
+            className="mt-6 flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white transition hover:bg-slate-700"
+          >
+            <GithubMark /> Sign in with GitHub
+          </a>
         </div>
       </div>
     );
@@ -111,6 +143,17 @@ export default function Home() {
             <p className="truncate text-sm font-semibold">{settings?.company || "No company set"}</p>
             <p className="text-xs text-slate-500">Financial Year {settings?.fy || "—"}</p>
           </div>
+          {settings?.cloud && (
+            <button
+              onClick={async () => {
+                await api("/api/auth/logout", "POST").catch(() => {});
+                window.location.href = "/";
+              }}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+            >
+              <LogOut className="size-4" /> Sign out{settings.user ? ` (${settings.user})` : ""}
+            </button>
+          )}
           {settings?.desktop && (
             <button
               onClick={async () => {
@@ -147,6 +190,12 @@ export default function Home() {
     </div>
   );
 }
+
+const GithubMark = () => (
+  <svg viewBox="0 0 16 16" className="size-5" fill="currentColor" aria-hidden>
+    <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z" />
+  </svg>
+);
 
 function PageTitle({ view, sub }: { view: View; sub: string }) {
   const t = THEME[view];
