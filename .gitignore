@@ -1,0 +1,32 @@
+# Built apps (published as GitHub Release downloads instead)
+/deploy/
+/deploy-web/
+/deploy-next/
+*.zip
+
+# Your data - never commit
+invoice_data.db
+invoices.txt
+settings.properties
+invoice-data.json
+data/
+
+# Build output and dependencies
+node_modules/
+.next/
+out/
+build/
+dist/
+__pycache__/
+*.pyc
+*.spec
+web-java/build/
+*.tsbuildinfo
+next-env.d.ts
+
+# Office lock files, OS files, local env
+~$*
+.DS_Store
+Thumbs.db
+.env*.local
+.vercel

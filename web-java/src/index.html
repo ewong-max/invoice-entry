@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice Entry</title>
+<style>
+  :root { --sales:#2E7D32; --purchase:#1565C0; --expenses:#C62828; --report:#6A1B9A; --settings:#404040; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Segoe UI", Arial, sans-serif; background:#F4F5F7; color:#222; }
+  header { background:#263238; color:#fff; padding:12px 20px; display:flex; align-items:center; gap:16px; }
+  header h1 { font-size:18px; margin:0; flex:1; font-weight:600; }
+  header button { background:transparent; color:#fff; border:1px solid #fff8; border-radius:4px; padding:5px 12px; cursor:pointer; }
+  nav { display:flex; background:#fff; border-bottom:1px solid #ddd; padding:0 12px; }
+  nav button { border:0; background:none; padding:12px 18px; font-size:14px; font-weight:600; cursor:pointer; color:#555; border-bottom:3px solid transparent; }
+  nav button.active { color:var(--c); border-bottom-color:var(--c); }
+  main { max-width:760px; margin:20px auto; padding:0 16px; }
+  .panel { display:none; background:#fff; border-radius:8px; box-shadow:0 1px 3px #0002; overflow:hidden; }
+  .panel.active { display:block; }
+  .panel h2 { margin:0; padding:10px 16px; color:#fff; background:var(--c); font-size:18px; }
+  .body { padding:16px; }
+  .form { display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap; }
+  label { display:block; font-size:13px; color:#555; margin-bottom:4px; }
+  input.big { font-size:22px; padding:6px 10px; border:1px solid #ccc; border-radius:4px; background:#FFF2CC; }
+  input.big:focus { outline:2px solid var(--c); border-color:transparent; }
+  .month { width:90px; text-align:center; }
+  .amount { width:200px; text-align:right; }
+  button.primary { background:var(--c); color:#fff; border:0; border-radius:4px; padding:11px 22px; font-size:15px; cursor:pointer; }
+  button.light { background:#fff; border:1px solid #bbb; border-radius:4px; padding:7px 14px; cursor:pointer; }
+  .msg { min-height:20px; margin:10px 0 6px; font-size:14px; color:#666; }
+  .msg.err { color:#C62828; } .msg.ok { color:#2E7D32; }
+  .list { max-height:380px; overflow:auto; border:1px solid #e3e3e3; border-radius:4px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th { position:sticky; top:0; background:#F0F0F0; text-align:left; padding:7px 10px; border-bottom:1px solid #ddd; }
+  td { padding:6px 10px; border-bottom:1px solid #f0f0f0; }
+  td.num, th.num { text-align:right; } td.c, th.c { text-align:center; }
+  tr.total td { font-weight:700; background:#EDE7F6; border-top:1px solid #999; }
+  .del { border:0; background:none; color:#C62828; cursor:pointer; font-size:13px; }
+  .foot { display:flex; justify-content:space-between; align-items:center; margin-top:10px; }
+  .total-lbl { font-weight:700; font-size:16px; color:var(--c); }
+  .settings-grid { display:grid; grid-template-columns:140px 1fr; gap:12px; align-items:center; max-width:520px; }
+  .settings-grid input { font-size:15px; padding:7px 10px; border:1px solid #ccc; border-radius:4px; background:#FFF2CC; }
+  .note { color:#666; font-size:13px; margin-top:18px; line-height:1.5; }
+  .empty { color:#999; text-align:center; padding:18px; }
+  .stopped { text-align:center; margin-top:80px; font-size:18px; color:#555; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Invoice Entry</h1>
+  <button id="quit" title="Stop the Invoice Entry program">Close app</button>
+</header>
+<nav id="tabs"></nav>
+<main id="main"></main>
+
+<template id="entryTpl">
+  <section class="panel">
+    <h2></h2>
+    <div class="body">
+      <div class="form">
+        <div><label>Month (1-12)</label><input class="big month" inputmode="numeric" maxlength="2" autocomplete="off"></div>
+        <div><label>RM Amount</label><input class="big amount" inputmode="decimal" autocomplete="off"></div>
+        <button class="primary add">Add</button>
+      </div>
+      <div class="msg">Type month, press Enter, type amount, press Enter.</div>
+      <div class="list"><table>
+        <thead><tr><th class="c" style="width:60px">No.</th><th class="c">Month</th><th class="num">RM Amount</th><th style="width:70px"></th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <div class="foot"><span class="count"></span><span class="total-lbl"></span></div>
+    </div>
+  </section>
+</template>
+
+<script>
+const TYPES = ["Sales", "Purchase", "Expenses"];
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const COLOR = {Sales:"var(--sales)", Purchase:"var(--purchase)", Expenses:"var(--expenses)", Report:"var(--report)", Settings:"var(--settings)"};
+const fmt = c => (c / 100).toLocaleString("en-MY", {minimumFractionDigits:2, maximumFractionDigits:2});
+const dash = c => c ? fmt(c) : "-";
+let settings = {company:"", fy:""};
+const panels = {}, tabBtns = {};
+
+async function api(path, data) {
+  const opt = data ? {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body:new URLSearchParams(data)} : {};
+  const r = await fetch(path, opt);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || "Error");
+  return j;
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+// ---------- entry forms
+function makeEntry(type) {
+  const el = document.getElementById("entryTpl").content.firstElementChild.cloneNode(true);
+  el.style.setProperty("--c", COLOR[type]);
+  el.querySelector("h2").textContent = type + " Invoices";
+  const month = el.querySelector(".month"), amount = el.querySelector(".amount");
+  const msg = el.querySelector(".msg"), tbody = el.querySelector("tbody");
+  const say = (t, cls = "") => { msg.textContent = t; msg.className = "msg " + cls; };
+  const okMonth = () => /^\d{1,2}$/.test(month.value.trim()) && +month.value >= 1 && +month.value <= 12;
+
+  function render(list) {
+    let total = 0;
+    tbody.innerHTML = list.length ? list.map((inv, i) => {
+      total += inv.cents;
+      return `<tr><td class="c">${i + 1}</td><td class="c">${inv.month} - ${MONTHS[inv.month - 1]}</td>` +
+             `<td class="num">${fmt(inv.cents)}</td><td><button class="del" data-id="${inv.id}">Delete</button></td></tr>`;
+    }).join("") : `<tr><td colspan="4" class="empty">No invoices yet</td></tr>`;
+    el.querySelector(".count").textContent = list.length + " invoice(s)";
+    el.querySelector(".total-lbl").textContent = "Total: RM " + fmt(total);
+    const box = el.querySelector(".list"); box.scrollTop = box.scrollHeight;
+  }
+  async function save() {
+    if (!okMonth()) { say("Month must be a number from 1 to 12.", "err"); month.focus(); month.select(); return; }
+    try {
+      const list = await api("/api/invoices?type=" + type, {month: month.value, amount: amount.value});
+      say(`Saved: ${MONTHS[+month.value - 1]}  RM ${fmt(list[list.length - 1].cents)}`, "ok");
+      month.value = ""; amount.value = "";
+      render(list); month.focus();
+    } catch (e) {
+      say(e.message, "err");
+      if (e.message.startsWith("Month")) { month.focus(); month.select(); } else { amount.focus(); amount.select(); }
+    }
+  }
+  month.addEventListener("keydown", e => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (okMonth()) { amount.focus(); amount.select(); }
+    else { say("Month must be a number from 1 to 12.", "err"); month.select(); }
+  });
+  amount.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+  el.querySelector(".add").addEventListener("click", save);
+  tbody.addEventListener("click", async e => {
+    const id = e.target.dataset.id;
+    if (!id || !confirm("Delete this invoice?")) return;
+    await api("/api/invoices/delete", {id});
+    el.refresh();
+  });
+  el.refresh = async () => render(await api("/api/invoices?type=" + type));
+  el.onShow = () => { el.refresh(); setTimeout(() => month.focus(), 30); };
+  return el;
+}
+
+// ---------- report
+function makeReport() {
+  const el = document.createElement("section");
+  el.className = "panel"; el.style.setProperty("--c", COLOR.Report);
+  el.innerHTML = `<h2>Report</h2><div class="body">
+    <table><thead><tr><th>Month</th>${TYPES.map(t => `<th class="num">${t} (RM)</th>`).join("")}</tr></thead><tbody></tbody></table>
+    <div class="foot"><span></span><a href="/api/report.csv"><button class="light">Download for Excel (CSV)</button></a></div></div>`;
+  el.onShow = async () => {
+    const d = await api("/api/report");
+    const rows = MONTHS.map((m, i) => `<tr><td>${i + 1} - ${m}</td>${TYPES.map(t => `<td class="num">${dash(d[t][i])}</td>`).join("")}</tr>`);
+    rows.push(`<tr class="total"><td>TOTAL</td>${TYPES.map(t => `<td class="num">${fmt(d[t].reduce((a, b) => a + b, 0))}</td>`).join("")}</tr>`);
+    el.querySelector("tbody").innerHTML = rows.join("");
+  };
+  return el;
+}
+
+// ---------- settings
+function makeSettings() {
+  const el = document.createElement("section");
+  el.className = "panel"; el.style.setProperty("--c", COLOR.Settings);
+  el.innerHTML = `<h2>Settings</h2><div class="body">
+    <div class="settings-grid">
+      <label for="company">Company Name</label><input id="company" maxlength="100">
+      <label for="fy">Financial Year</label><input id="fy" maxlength="20" style="width:140px">
+      <span></span><div><button class="primary" style="--c:var(--settings)">Save</button></div>
+    </div>
+    <div class="msg"></div>
+    <div class="note">Invoices are kept per financial year. Change the Financial Year to start a new year;
+      change it back to see the old year's invoices again.</div></div>`;
+  const msg = el.querySelector(".msg");
+  el.onShow = () => { el.querySelector("#company").value = settings.company; el.querySelector("#fy").value = settings.fy; };
+  el.querySelector("button").addEventListener("click", async () => {
+    try {
+      settings = await api("/api/settings", {company: el.querySelector("#company").value, fy: el.querySelector("#fy").value});
+      updateTitle(); msg.textContent = "Settings saved."; msg.className = "msg ok";
+    } catch (e) { msg.textContent = e.message; msg.className = "msg err"; }
+  });
+  return el;
+}
+
+function updateTitle() {
+  document.getElementById("title").textContent =
+    (settings.company || "(set company name in Settings)") + "   |   Financial Year " + (settings.fy || "-");
+}
+
+function show(name) {
+  if (TYPES.includes(name) && !settings.fy) name = "Settings";
+  for (const k in panels) { panels[k].classList.toggle("active", k === name); tabBtns[k].classList.toggle("active", k === name); }
+  panels[name].onShow();
+}
+
+(async function init() {
+  const nav = document.getElementById("tabs"), main = document.getElementById("main");
+  for (const t of TYPES) panels[t] = makeEntry(t);
+  panels.Report = makeReport();
+  panels.Settings = makeSettings();
+  for (const k in panels) {
+    const b = document.createElement("button");
+    b.textContent = k; b.style.setProperty("--c", COLOR[k]); b.onclick = () => show(k);
+    nav.appendChild(b); tabBtns[k] = b; main.appendChild(panels[k]);
+  }
+  settings = await api("/api/settings");
+  updateTitle();
+  show(settings.fy && settings.company ? "Sales" : "Settings");
+})();
+
+document.getElementById("quit").onclick = async () => {
+  if (!confirm("Close the Invoice Entry program?")) return;
+  try { await api("/api/shutdown", {}); } catch (e) {}
+  document.body.innerHTML = '<div class="stopped">Invoice Entry has been closed.<br>You can close this browser tab.<br><br>' +
+    'To use it again, double-click InvoiceWeb.exe.</div>';
+};
+</script>
+</body>
+</html>
